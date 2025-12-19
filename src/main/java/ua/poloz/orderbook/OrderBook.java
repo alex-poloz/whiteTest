@@ -14,7 +14,7 @@ public class OrderBook {
     private final String market;
     private final int maxDepth;
 
-    // TreeMap для автоматичної сортування: bids - від вищої до нижчої, asks - від нижчої до вищої
+    // TreeMap for automatic sorting: bids - descending (highest to lowest), asks - ascending (lowest to highest)
     private final ConcurrentSkipListMap<BigDecimal, PriceLevel> bids;
     private final ConcurrentSkipListMap<BigDecimal, PriceLevel> asks;
 
@@ -30,6 +30,14 @@ public class OrderBook {
         this.lastUpdateTimestamp = System.currentTimeMillis();
     }
 
+    /**
+     * Processes the initial snapshot of the order book.
+     * Clears existing data and populates with new snapshot.
+     *
+     * @param bidsData List of bid levels [price, amount]
+     * @param asksData List of ask levels [price, amount]
+     * @param timestamp Timestamp of the snapshot
+     */
     public synchronized void processSnapshot(List<List<String>> bidsData, List<List<String>> asksData, long timestamp) {
         logger.debug("Processing snapshot for {}", market);
 
@@ -54,6 +62,14 @@ public class OrderBook {
         logger.info("Snapshot loaded: {} bids, {} asks", bids.size(), asks.size());
     }
 
+    /**
+     * Processes incremental updates to the order book.
+     * Updates existing levels, adds new ones, or removes levels with 0 amount.
+     *
+     * @param bidsData List of bid updates [price, amount]
+     * @param asksData List of ask updates [price, amount]
+     * @param timestamp Timestamp of the update
+     */
     public synchronized void processUpdate(List<List<String>> bidsData, List<List<String>> asksData, long timestamp) {
         // Process bid updates
         for (List<String> bid : bidsData) {
@@ -86,6 +102,10 @@ public class OrderBook {
         this.lastUpdateTimestamp = timestamp;
     }
 
+    /**
+     * Logs the current state of the order book to the console/log.
+     * Shows top N bids and asks.
+     */
     public synchronized void logOrderBook() {
         logger.info("========================================");
         logger.info("ORDER BOOK for {} at {}", market, new Date(lastUpdateTimestamp));

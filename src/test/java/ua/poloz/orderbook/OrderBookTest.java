@@ -1,14 +1,11 @@
 package ua.poloz.orderbook;
 
-import ua.poloz.model.PriceLevel;
-
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Простий тест для перевірки роботи OrderBook
- * (Без JUnit, щоб не додавати зайві залежності)
+ * Simple test to verify OrderBook functionality
+ * (No JUnit to avoid extra dependencies)
  */
 public class OrderBookTest {
 

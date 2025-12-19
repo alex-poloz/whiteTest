@@ -7,37 +7,38 @@ import ua.poloz.orderbook.OrderBook;
 import ua.poloz.websocket.WhiteBitWebSocketClient;
 
 import java.net.URI;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import static java.util.concurrent.Executors.newScheduledThreadPool;
+
 /**
  * WhiteBIT Order Book Service - Main Entry Point
- *
- * Цей сервіс підписується на оновлення стакану (depth) біржі WhiteBIT через WebSocket API
- * та підтримує актуальний кеш в пам'яті з періодичним виведенням в лог.
- *
- * Архітектура:
+ * <p>
+ * This service subscribes to order book (depth) updates from WhiteBIT exchange via WebSocket API
+ * and maintains an up-to-date in-memory cache with periodic logging.
+ * <p>
+ * Architecture:
  * ┌─────────────────────────────────────────────────────────────────────┐
- * │                        Main (цей клас)                              │
- * │  - Ініціалізація всіх компонентів                                  │
- * │  - Scheduler для періодичного логування                            │
+ * │                        Main (this class)                            │
+ * │  - Component initialization                                         │
+ * │  - Scheduler for periodic logging                                   │
  * │  - Graceful shutdown                                                │
  * └────────────────┬────────────────────────────────┬───────────────────┘
  *                  │                                │
  *       ┌──────────▼──────────┐          ┌─────────▼──────────────┐
  *       │   AppConfig         │          │ WhiteBitWebSocketClient│
- *       │ (config.properties) │          │  - WebSocket підключення│
- *       │  - market           │          │  - Підписка на depth   │
+ *       │ (config.properties) │          │  - WebSocket connection │
+ *       │  - market           │          │  - Depth subscription  │
  *       │  - log interval     │          │  - Ping/Pong           │
- *       │  - depth limit      │          │  - Обробка повідомлень │
+ *       │  - depth limit      │          │  - Message processing  │
  *       └─────────────────────┘          └──────────┬──────────────┘
  *                                                    │
  *                                          updates   │
  *                                                    ▼
  *                                        ┌──────────────────────┐
  *                                        │    OrderBook         │
- *                                        │  - In-memory кеш     │
+ *                                        │  - In-memory cache   │
  *                                        │  - ConcurrentSkipList│
  *                                        │  - processSnapshot() │
  *                                        │  - processUpdate()   │
@@ -53,29 +54,34 @@ import java.util.concurrent.TimeUnit;
  *                                        │  - price             │
  *                                        │  - amount            │
  *                                        └──────────────────────┘
- *
- * Алгоритм роботи:
- * 1. Завантаження конфігурації з config.properties
- * 2. Створення OrderBook для зберігання стакану
- * 3. Підключення до WhiteBIT WebSocket (wss://api.whitebit.com/ws)
- * 4. Підписка на depth updates для вказаного маркету (BTC_USDT)
- * 5. Отримання initial snapshot та real-time updates
- * 6. Періодичний вивід top N рівнів кожні X секунд
- * 7. Graceful shutdown при Ctrl+C
- *
- * Вимоги:
+ * <p>
+ * Workflow:
+ * 1. Load configuration from config.properties
+ * 2. Create OrderBook for storing the order book state
+ * 3. Connect to WhiteBIT WebSocket (wss://api.whitebit.com/ws)
+ * 4. Subscribe to depth updates for the specified market (BTC_USDT)
+ * 5. Receive initial snapshot and real-time updates
+ * 6. Periodically log top N levels every X seconds
+ * 7. Graceful shutdown on Ctrl+C
+ * <p>
+ * Requirements:
  * - Java 21+
- * - Без веб-фреймворків (Spring/Quarkus/Micronaut)
- * - Легковісні бібліотеки: Java-WebSocket, Gson, SLF4J
+ * - No web frameworks (Spring/Quarkus/Micronaut)
+ * - Lightweight libraries: Java-WebSocket, Gson, SLF4J
  *
- * @author WhiteBIT Test Task
+ * @author Oleksandr Polozov
  * @version 1.0
  */
 public class Main {
     private static final Logger logger = LoggerFactory.getLogger(Main.class);
 
+    @SuppressWarnings("resource") // Scheduler is intentionally managed via shutdown hook, not try-with-resources
     public static void main(String[] args) {
         logger.info("Starting WhiteBIT Order Book Service...");
+
+        // Declare resources that need to be closed
+        WhiteBitWebSocketClient wsClient = null;
+        ScheduledExecutorService logScheduler = null;
 
         try {
             // Load configuration
@@ -88,7 +94,7 @@ public class Main {
 
             // Create WebSocket client
             URI serverUri = new URI(config.getWebSocketUrl());
-            WhiteBitWebSocketClient wsClient = new WhiteBitWebSocketClient(
+            wsClient = new WhiteBitWebSocketClient(
                     serverUri,
                     config.getMarket(),
                     orderBook,
@@ -100,7 +106,9 @@ public class Main {
             wsClient.connectBlocking();
 
             // Schedule periodic order book logging
-            ScheduledExecutorService logScheduler = Executors.newScheduledThreadPool(1);
+            // Note: Scheduler is intentionally not used with try-with-resources as it needs to run
+            // until program termination and is properly closed via shutdown hook
+            logScheduler = newScheduledThreadPool(1);
             logScheduler.scheduleAtFixedRate(
                     orderBook::logOrderBook,
                     config.getLogIntervalSeconds(),
@@ -108,11 +116,22 @@ public class Main {
                     TimeUnit.SECONDS
             );
 
+            // Store references for shutdown hook (must be effectively final)
+            final WhiteBitWebSocketClient finalWsClient = wsClient;
+            final ScheduledExecutorService finalLogScheduler = logScheduler;
+
             // Add shutdown hook
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 logger.info("Shutting down...");
-                wsClient.shutdown();
-                logScheduler.shutdownNow();
+                finalWsClient.shutdown();
+                finalLogScheduler.shutdownNow();
+                try {
+                    if (!finalLogScheduler.awaitTermination(5, TimeUnit.SECONDS)) {
+                        logger.warn("LogScheduler did not terminate gracefully");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
                 logger.info("Service stopped");
             }));
 
@@ -123,6 +142,13 @@ public class Main {
 
         } catch (Exception e) {
             logger.error("Fatal error occurred", e);
+            // Cleanup resources on error
+            if (wsClient != null) {
+                wsClient.shutdown();
+            }
+            if (logScheduler != null) {
+                logScheduler.shutdownNow();
+            }
             System.exit(1);
         }
     }

@@ -85,6 +85,10 @@ public class WhiteBitWebSocketClient extends WebSocketClient {
         logger.error("WebSocket error occurred", ex);
     }
 
+    /**
+     * Subscribes to market depth updates.
+     * Sends a JSON-RPC request to the server.
+     */
     private void subscribeToDepth() {
         // Subscribe to depth updates according to WhiteBIT API
         // JSON RPC format: {"id": 1, "method": "depth_subscribe", "params": [MARKET, LIMIT, INTERVAL, true]}
@@ -105,6 +109,12 @@ public class WhiteBitWebSocketClient extends WebSocketClient {
         send(message);
     }
 
+    /**
+     * Handles JSON-RPC responses from the server.
+     * Checks for errors and logs success status.
+     *
+     * @param response The JSON response object
+     */
     private void handleResponse(JsonObject response) {
         int requestId = response.get("id").getAsInt();
 
@@ -153,6 +163,12 @@ public class WhiteBitWebSocketClient extends WebSocketClient {
         }
     }
 
+    /**
+     * Handles depth update notifications.
+     * Parses the update data and delegates to OrderBook.
+     *
+     * @param message The JSON notification message
+     */
     private void handleDepthUpdate(JsonObject message) {
         JsonArray params = message.get("params").getAsJsonArray();
 
@@ -228,4 +244,3 @@ public class WhiteBitWebSocketClient extends WebSocketClient {
         close();
     }
 }
-
